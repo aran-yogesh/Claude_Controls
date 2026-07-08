@@ -45,9 +45,19 @@ Requires Xcode Command Line Tools (`xcode-select --install`).
 ```bash
 # 1. Build the app
 cd notifier
-mkdir -p ~/Applications/ClaudeNotifier.app/Contents/MacOS
+mkdir -p ~/Applications/ClaudeNotifier.app/Contents/{MacOS,Resources}
 cp Info.plist ~/Applications/ClaudeNotifier.app/Contents/
 swiftc -O main.swift -o ~/Applications/ClaudeNotifier.app/Contents/MacOS/ClaudeNotifier
+
+# optional: generate the app icon (orange starburst)
+swift make_icon.swift icon_1024.png
+mkdir -p AppIcon.iconset
+for s in 16 32 128 256 512; do
+  sips -z $s $s icon_1024.png --out AppIcon.iconset/icon_${s}x${s}.png
+  sips -z $((s*2)) $((s*2)) icon_1024.png --out AppIcon.iconset/icon_${s}x${s}@2x.png
+done
+iconutil -c icns AppIcon.iconset -o ~/Applications/ClaudeNotifier.app/Contents/Resources/AppIcon.icns
+
 codesign --force -s - ~/Applications/ClaudeNotifier.app
 
 # 2. Install the hook script
@@ -86,3 +96,27 @@ On the first notification, macOS asks to allow notifications from
   `osascript -e 'id of app "YourTerminal"'`).
 - The app is ad-hoc signed, so it only runs on the machine that built it —
   that's why the install step compiles from source.
+
+## statusline — context & session info in your prompt footer
+
+A custom status line showing the model name, live context-window usage
+(parsed from the session transcript, with 1M-context model detection),
+session duration, and current directory — color-coded.
+
+### Install
+
+```bash
+cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
+chmod +x ~/.claude/statusline-command.sh
+```
+
+Then in `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/statusline-command.sh"
+  }
+}
+```
