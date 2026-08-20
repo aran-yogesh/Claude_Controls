@@ -120,3 +120,78 @@ Then in `~/.claude/settings.json`:
   }
 }
 ```
+
+## clipboard — auto-copy the command Claude just gave you
+
+When Claude ends a reply containing a shell command, that command is already on
+your clipboard. Open a terminal, hit ⌘V, run it. No selecting, no dragging
+across a wrapped line, no clicking a "copy" button — because terminals can't
+render one.
+
+A one-line confirmation appears under each reply so you always know what's in
+your paste buffer:
+
+```
+clipboard: du -sh ~/Downloads/* | sort -rh | head -10
+```
+
+### How it fits together
+
+```
+Claude finishes replying
+        │  Stop hook (settings.json)
+        ▼
+copy-last-command.py    reads transcript_path from the hook JSON
+        │
+        ├─ finds the newest assistant message
+        ├─ pulls the LAST ```bash-style fenced block
+        ▼
+pbcopy                  command is now on the clipboard
+```
+
+Language-tagged blocks that aren't shell (`json`, `python`, …) are skipped, so
+a reply ending in a config example still copies the command above it.
+
+### Install
+
+```bash
+mkdir -p ~/.claude/hooks
+cp clipboard/copy-last-command.py ~/.claude/hooks/
+chmod +x ~/.claude/hooks/copy-last-command.py
+```
+
+Then add the hook to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/copy-last-command.py 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Stop hooks load at session start, so open `/hooks` once (that reloads config) or
+restart Claude Code.
+
+### Notes
+
+- Replies with no shell command **leave your clipboard untouched** — important
+  for a hook that fires on every single turn.
+- When a reply contains several commands you get the **last** one.
+- A missing transcript or malformed hook input exits silently; the hook never
+  interrupts a session.
+- Test it without a live session:
+  ```bash
+  echo '{"transcript_path":"'"$(ls -t ~/.claude/projects/*/*.jsonl | head -1)"'"}' \
+    | python3 ~/.claude/hooks/copy-last-command.py && pbpaste
+  ```
