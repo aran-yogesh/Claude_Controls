@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Copy the last shell command Claude wrote into the macOS clipboard.
 
-Runs as a Stop hook. Reads the session transcript, finds the newest
-assistant message, pulls the last ```bash-style fenced block out of it,
-and pipes that text to pbcopy so the user can just paste it.
+Run it by hand (`ccc`) and it reads your newest session transcript; run it as a
+Claude Code hook and it reads the transcript named on stdin. Either way it finds
+the last ```bash-style fenced block and pipes it to pbcopy.
 """
-import json, re, subprocess, sys
+import glob, json, os, re, subprocess, sys
 
-SHELL_LANGS = {"", "bash", "sh", "zsh", "shell", "console", "shellsession", "terminal"}
+SHELL_LANGS = {"bash", "sh", "zsh", "shell"}
 FENCE = re.compile(r"^[ \t]*```([a-zA-Z0-9_+-]*)[ \t]*\n(.*?)^[ \t]*```", re.S | re.M)
-# Lines that are prose accidentally wrapped in a bare fence, not runnable commands.
-NOT_A_COMMAND = re.compile(r"^\s*(#|//|\{|\[|<)")
 
 
 def last_assistant_text(transcript_path):
@@ -27,40 +25,49 @@ def last_assistant_text(transcript_path):
             continue
         if entry.get("type") != "assistant":
             continue
-        parts = [
+        text = "\n".join(
             b.get("text", "")
             for b in entry.get("message", {}).get("content", [])
             if isinstance(b, dict) and b.get("type") == "text"
-        ]
-        text = "\n".join(p for p in parts if p).strip()
+        ).strip()
         if text:
             return text
     return ""
 
 
 def last_shell_block(text):
-    """Return the last fenced code block that looks like shell commands."""
+    """Return the last fenced code block tagged as a shell language."""
     for lang, body in reversed(FENCE.findall(text)):
-        if lang.lower() not in SHELL_LANGS:
-            continue
-        body = body.strip()
-        if body and not NOT_A_COMMAND.match(body):
-            return body
+        if lang.lower() in SHELL_LANGS and body.strip():
+            return body.strip()
     return ""
 
 
-def main():
-    """Read hook input, copy the command, and tell the user what was copied."""
+def newest_transcript():
+    """Return the path of the most recently written session transcript."""
+    files = glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))
+    return max(files, key=os.path.getmtime) if files else ""
+
+
+def transcript_from_stdin(raw):
+    """Return the transcript path named in a hook's JSON payload, or empty."""
     try:
-        payload = json.load(sys.stdin)
+        return json.loads(raw).get("transcript_path", "")
     except ValueError:
-        return
-    command = last_shell_block(last_assistant_text(payload.get("transcript_path", "")))
+        return ""
+
+
+def main():
+    """Copy the last command, from hook input on stdin or the newest transcript."""
+    raw = "" if sys.stdin.isatty() else sys.stdin.read()
+    path = transcript_from_stdin(raw) if raw.strip() else newest_transcript()
+    command = last_shell_block(last_assistant_text(path))
     if not command:
         return
     subprocess.run(["pbcopy"], input=command, text=True, check=False)
-    preview = command if len(command) <= 70 else command[:67] + "..."
-    print(json.dumps({"systemMessage": f"clipboard: {preview.splitlines()[0]}"}))
+    preview = command.splitlines()[0][:70]
+    # Hooks parse stdout as JSON; a human wants plain text.
+    print(json.dumps({"systemMessage": f"clipboard: {preview}"}) if raw else f"copied: {preview}")
 
 
 main()
